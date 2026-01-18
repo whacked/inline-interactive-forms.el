@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to the Coding Agent (claude, codex, opencode, sisyphus, aider) when working with code in this repository.
 
-## rules for claude
+## rules for Agent
 
 when adding commit messages, a good, consise main message should be added and
 prefixed with "[ai]"; and in the detailed commit message, a thorough list of
