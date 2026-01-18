@@ -350,15 +350,24 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
   (let* ((type (jsu-schema-type schema))
          (default (jsu-alist-get :default schema nil))
          (title (or (jsu-alist-get :title schema nil)
-                    (jsu-alist-get :description schema nil)
                     (and path (car (last path)))
-                    "field")))
+                    "field"))
+         (description (jsu-alist-get :description schema nil))
+         ;; Format: with description, show title on its own line with caption below
+         ;; Without description, show inline "Title: [value]"
+         (fmt-inline "%t: %v\n")
+         (fmt-with-desc "%t\n  %h  %v\n")
+         (fmt-checkbox-inline "%[%v%] %t\n")
+         (fmt-checkbox-desc "%t\n  %h  %[%v%]\n")
+         (fmt-menu-inline "%t: %[%v%]\n")
+         (fmt-menu-desc "%t\n  %h  %[%v%]\n"))
     (pcase type
       ("integer"
        `(editable-field
          :tag ,(format "%s" title)
          :size ,json-schema-form-field-width
-         :format "%t: %v\n"
+         :format ,(if description fmt-with-desc fmt-inline)
+         ,@(when description `(:doc ,description))
          ,@(when (integerp default) `(:value ,(number-to-string default)))
          :jsf-kind leaf
          :jsf-schema ,schema
@@ -369,7 +378,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
        `(editable-field
          :tag ,(format "%s" title)
          :size ,json-schema-form-field-width
-         :format "%t: %v\n"
+         :format ,(if description fmt-with-desc fmt-inline)
+         ,@(when description `(:doc ,description))
          ,@(when (numberp default) `(:value ,(number-to-string default)))
          :jsf-kind leaf
          :jsf-schema ,schema
@@ -380,7 +390,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
        ;; Note: JSON false -> :false in elisp (truthy!), so check explicitly
        `(checkbox
          :tag ,(format "%s" title)
-         :format "%[%v%] %t\n"
+         :format ,(if description fmt-checkbox-desc fmt-checkbox-inline)
+         ,@(when description `(:doc ,description))
          ,@(when (or (eq default t) (eq default :false))
              `(:value ,(eq default t)))
          :jsf-kind leaf
@@ -403,7 +414,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
           ((and enum (listp enum) (consp enum) (seq-every-p #'stringp enum))
            `(menu-choice
              :tag ,(format "%s" title)
-             :format "%t: %[%v%]\n"
+             :format ,(if description fmt-menu-desc fmt-menu-inline)
+             ,@(when description `(:doc ,description))
              :value ,(if (and (stringp default) (member default enum)) default (car enum))
              :jsf-kind leaf
              :jsf-schema ,schema
@@ -415,7 +427,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
            `(editable-field
              :tag ,(format "%s" title)
              :size ,json-schema-form-field-width
-             :format "%t: %v\n"
+             :format ,(if description fmt-with-desc fmt-inline)
+             ,@(when description `(:doc ,description))
              ,@(when (stringp default) `(:value ,default))
              :jsf-kind leaf
              :jsf-schema ,schema
@@ -426,7 +439,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
            `(editable-field
              :tag ,(format "%s" title)
              :size ,json-schema-form-field-width
-             :format "%t: %v\n"
+             :format ,(if description fmt-with-desc fmt-inline)
+             ,@(when description `(:doc ,description))
              ,@(when (stringp default) `(:value ,default))
              :jsf-kind leaf
              :jsf-schema ,schema
@@ -471,7 +485,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
        `(editable-field
          :tag ,(format "%s" title)
          :size ,json-schema-form-field-width
-         :format "%t: %v\n"
+         :format ,(if description fmt-with-desc fmt-inline)
+         ,@(when description `(:doc ,description))
          ,@(when (stringp default) `(:value ,default))
          :jsf-kind leaf
          :jsf-schema ,schema
@@ -709,15 +724,18 @@ CALLBACK is called with the final keyword alist (typed) on successful submit."
     (:title . "Demo")
     (:required . ("name" "age"))
     (:properties
-     . (("name" . ((:type . "string") (:minLength . 1) (:maxLength . 30) (:title . "Name")))
+     . (("name" . ((:type . "string") (:minLength . 1) (:maxLength . 30) (:title . "Name")
+                   (:description . "Your full name as it appears on official documents")))
         ("age"  . ((:type . "integer") (:minimum . 0) (:maximum . 130) (:title . "Age")))
-        ("language" . ((:type . "string")  (:default . "lisp")))
+        ("language" . ((:type . "string") (:default . "lisp") (:title . "Language")
+                       (:description . "Preferred programming language")))
         ("email" . ((:type . "string")
                     (:pattern . "^[^@]+@[^@]+\\.[^@]+$")
                     (:title . "Email")))
         ("role" . ((:type . "string")
                    (:enum . ("user" "admin" "operator"))
-                   (:title . "Role")))
+                   (:title . "Role")
+                   (:description . "Access level for the system")))
         ("enabled" . ((:type . "boolean") (:title . "Enabled")))
         ("tags" . ((:type . "array")
                    (:title . "Tags")
