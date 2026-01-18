@@ -1,8 +1,9 @@
 ;;; demo-complete.el --- Complete demonstration of json-schema-form -*- lexical-binding: t; -*-
 
 ;; Load the form code
-;; Use relative path to include json-schema-form.el
+;; Use relative path to include json-schema-utils.el and json-schema-form.el
 (add-to-list 'load-path (file-name-directory (or load-file-name buffer-file-name)))
+(load-file (expand-file-name "json-schema-utils.el" (file-name-directory (or load-file-name buffer-file-name))))
 (load-file (expand-file-name "json-schema-form.el" (file-name-directory (or load-file-name buffer-file-name))))
 
 ;; Create demonstration buffer

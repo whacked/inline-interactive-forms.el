@@ -8,16 +8,11 @@
 ;; - Widgets are generated from schema (subset) and validated both live (keystroke-to-color) and on submit.
 ;; - Validation uses widget :validate functions, plus a buffer-wide after-change hook that re-validates the widget at point.
 ;;
-;; Regex note:
-;; - JSON Schema patterns are typically ECMA-262-ish regex. Emacs uses its own regexp flavor.
-;; - This implementation uses `string-match-p` directly.
-;; - If you want PCRE conversion, inject a converter in `jsf--pattern->elisp-regexp`.
-;;
 ;; Usage:
 ;;   (require 'json-schema-form)
 ;;   (json-schema-form-render SCHEMA
 ;;     (lambda (data)
-;;       (message "Submitted: %s" (json-serialize data))))
+;;       (message "Submitted: %s" (jsu-serialize-data data))))
 ;;
 ;; Demo:
 ;;   M-x json-schema-form-demo
@@ -26,7 +21,7 @@
 
 (require 'widget)
 (require 'wid-edit)
-(require 'json)
+(require 'json-schema-utils)
 
 (defgroup json-schema-form nil
   "Render JSON Schema forms using widget.el with live validation."
@@ -69,83 +64,6 @@
 (defvar-local jsf--on-submit nil)
 (defvar-local jsf--invalid-overlays (make-hash-table :test 'eq))
 
-;;;; Utilities (schema access)
-
-(defun jsf--alist-get (key alist &optional default)
-  "Get KEY from keyword-keyed ALIST, else DEFAULT."
-  (let ((cell (assq key alist)))
-    (if cell (cdr cell) default)))
-
-(defun jsf--schema-type (schema)
-  "Return schema :type, or infer for a couple of common shapes."
-  (let ((tval (jsf--alist-get :type schema nil)))
-    (cond
-     ((stringp tval) tval)
-     ;; If :enum exists and no :type, assume string.
-     ((jsf--alist-get :enum schema nil) "string")
-     (t nil))))
-
-(defun jsf--kw (s)
-  "Convert property name string S to keyword symbol."
-  (intern (concat ":" s)))
-
-(defun jsf--pattern->elisp-regexp (pattern)
-  "Convert JSON Schema PATTERN to an Emacs regexp.
-Currently a stub: returns PATTERN unchanged.
-
-Hook point for PCRE/ECMA conversion, e.g. pcre2el."
-  pattern)
-
-(defun jsf--read-number (s)
-  "Parse S into a number. Returns (ok . value)."
-  (let ((str (string-trim (or s ""))))
-    (if (string-empty-p str)
-        (cons nil nil)
-      (condition-case _
-          (let* ((res (read-from-string str))
-                 (val (car res))
-                 (pos (cdr res)))
-            (if (and (numberp val)
-                     ;; Ensure full consumption aside from whitespace.
-                     (string-empty-p (string-trim (substring str pos))))
-                (cons t val)
-              (cons nil nil)))
-        (error (cons nil nil))))))
-
-(defun jsf--read-integer (s)
-  "Parse S into an integer. Returns (ok . value)."
-  (let* ((p (jsf--read-number s)))
-    (if (and (car p) (integerp (cdr p)))
-        p
-      (cons nil nil))))
-
-(defun jsf--range-check (n schema)
-  "Return nil if N satisfies numeric constraints in SCHEMA, else a string error."
-  (let ((min (jsf--alist-get :minimum schema nil))
-        (max (jsf--alist-get :maximum schema nil))
-        (emin (jsf--alist-get :exclusiveMinimum schema nil))
-        (emax (jsf--alist-get :exclusiveMaximum schema nil)))
-    (cond
-     ((and (numberp min) (< n min)) (format "Must be >= %s" min))
-     ((and (numberp max) (> n max)) (format "Must be <= %s" max))
-     ((and (numberp emin) (<= n emin)) (format "Must be > %s" emin))
-     ((and (numberp emax) (>= n emax)) (format "Must be < %s" emax))
-     (t nil))))
-
-(defun jsf--len-check (s schema)
-  "Return nil if S satisfies length constraints in SCHEMA, else a string error."
-  (let* ((minl (jsf--alist-get :minLength schema nil))
-         (maxl (jsf--alist-get :maxLength schema nil))
-         (len (length (or s ""))))
-    (cond
-     ((and (integerp minl) (< len minl)) (format "Length must be >= %d" minl))
-     ((and (integerp maxl) (> len maxl)) (format "Length must be <= %d" maxl))
-     (t nil))))
-
-(defun jsf--required-p (prop required-list)
-  "Return non-nil if PROP (string) is in REQUIRED-LIST (list of strings)."
-  (and (listp required-list) (member prop required-list)))
-
 ;;;; Widget highlighting (invalid/valid)
 
 (defun jsf--widget-overlays (w)
@@ -187,33 +105,33 @@ Hook point for PCRE/ECMA conversion, e.g. pcre2el."
 (defun jsf--validate-integer (w)
   (let* ((schema (widget-get w :jsf-schema))
          (raw (widget-value w))
-         (p (jsf--read-integer raw)))
+         (p (jsu-read-integer raw)))
     (cond
      ((not (car p)) (jsf--fail w "Invalid integer"))
-     (t (let ((err (jsf--range-check (cdr p) schema)))
+     (t (let ((err (jsu-range-check (cdr p) schema)))
           (when err (jsf--fail w err)))))))
 
 (defun jsf--validate-number (w)
   (let* ((schema (widget-get w :jsf-schema))
          (raw (widget-value w))
-         (p (jsf--read-number raw)))
+         (p (jsu-read-number raw)))
     (cond
      ((not (car p)) (jsf--fail w "Invalid number"))
-     (t (let ((err (jsf--range-check (cdr p) schema)))
+     (t (let ((err (jsu-range-check (cdr p) schema)))
           (when err (jsf--fail w err)))))))
 
 (defun jsf--validate-string-plain (w)
   (let* ((schema (widget-get w :jsf-schema))
          (s (widget-value w))
-         (lenerr (jsf--len-check s schema)))
+         (lenerr (jsu-len-check s schema)))
     (or (when lenerr (jsf--fail w lenerr))
         nil)))
 
 (defun jsf--validate-string-regex (w)
   (let* ((schema (widget-get w :jsf-schema))
          (s (widget-value w))
-         (pattern (jsf--alist-get :pattern schema nil))
-         (re (and (stringp pattern) (jsf--pattern->elisp-regexp pattern))))
+         (pattern (jsu-alist-get :pattern schema nil))
+         (re (and (stringp pattern) (jsu-pattern->elisp-regexp pattern))))
     (cond
      ((null re) (jsf--validate-string-plain w))
      ((not (string-match-p re (or s "")))
@@ -414,18 +332,13 @@ Called from `post-command-hook' to fix properties after widget redraws."
          jsf--inline-forms)
       (error nil)))) ; Silently ignore errors to avoid breaking commands
 
-(defun jsf--property-order (properties)
-  "Return stable property order from PROPERTIES alist.
-PROPERTIES is expected to be an alist of (\"name\" . subschema) pairs."
-  (mapcar #'car properties))
-
 (defun schema->widget-spec (schema &optional path required-list)
   "Translate JSON schema (alist) into a widget spec.
 PATH is a list of property names (strings) for diagnostics.
 REQUIRED-LIST is the object's :required list (strings) when generating child props."
-  (let* ((type (jsf--schema-type schema))
-         (title (or (jsf--alist-get :title schema nil)
-                    (jsf--alist-get :description schema nil)
+  (let* ((type (jsu-schema-type schema))
+         (title (or (jsu-alist-get :title schema nil)
+                    (jsu-alist-get :description schema nil)
                     (and path (car (last path)))
                     "field")))
     (pcase type
@@ -437,7 +350,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
-         :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+         :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
          :jsf-validate-fn jsf--validate-integer))
       ("number"
        `(editable-field
@@ -447,7 +360,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
-         :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+         :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
          :jsf-validate-fn jsf--validate-number))
       ("boolean"
        `(checkbox
@@ -456,7 +369,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
-         :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+         :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
          :jsf-validate-fn (lambda (_w) nil)))
       ("null"
        `(const
@@ -467,8 +380,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :jsf-path ,path
          :jsf-validate-fn jsf--validate-const))
       ("string"
-       (let ((enum (jsf--alist-get :enum schema nil))
-             (pattern (jsf--alist-get :pattern schema nil)))
+       (let ((enum (jsu-alist-get :enum schema nil))
+             (pattern (jsu-alist-get :pattern schema nil)))
          (cond
           ((and enum (listp enum) (consp enum) (seq-every-p #'stringp enum))
            `(menu-choice
@@ -478,7 +391,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
              :jsf-kind leaf
              :jsf-schema ,schema
              :jsf-path ,path
-             :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+             :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
              :jsf-validate-fn (lambda (_w) nil)
              ,@(mapcar (lambda (opt) `(item :tag ,opt ,opt)) enum)))
           ((stringp pattern)
@@ -489,7 +402,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
              :jsf-kind leaf
              :jsf-schema ,schema
              :jsf-path ,path
-             :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+             :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
              :jsf-validate-fn jsf--validate-string-regex))
           (t
            `(editable-field
@@ -499,11 +412,11 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
              :jsf-kind leaf
              :jsf-schema ,schema
              :jsf-path ,path
-             :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+             :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
              :jsf-validate-fn jsf--validate-string-plain)))))
 
       ("array"
-       (let* ((items (jsf--alist-get :items schema nil))
+       (let* ((items (jsu-alist-get :items schema nil))
               (child-spec (schema->widget-spec items (append path '("<item>")) nil)))
          `(editable-list
            :tag ,(format "%s" title)
@@ -516,9 +429,9 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
            :jsf-validate-fn (lambda (_w) nil)
            ,child-spec)))
       ("object"
-       (let* ((props (jsf--alist-get :properties schema nil))
-              (req (jsf--alist-get :required schema nil))
-              (prop-names (and (listp props) (jsf--property-order props)))
+       (let* ((props (jsu-alist-get :properties schema nil))
+              (req (jsu-alist-get :required schema nil))
+              (prop-names (and (listp props) (jsu-property-order props)))
               (children
                (mapcar
                 (lambda (pname)
@@ -543,7 +456,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
-         :jsf-required ,(and path (jsf--required-p (car (last path)) required-list))
+         :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
          :jsf-validate-fn jsf--validate-string-plain)))))
 
 ;;;; Data extraction (widget tree -> keyword alist)
@@ -553,7 +466,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
   (unless (widgetp w)
     (error "jsf--widget->value called on non-widget: %S" w))
   (let* ((schema (widget-get w :jsf-schema))
-         (type (jsf--schema-type schema))
+         (type (jsu-schema-type schema))
          (kind (widget-get w :jsf-kind)))
     (cond
      ((eq kind 'object)
@@ -561,9 +474,9 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
      ((eq kind 'array)
       (jsf--gather-array w))
      ((string= type "integer")
-      (cdr (jsf--read-integer (widget-value w))))
+      (cdr (jsu-read-integer (widget-value w))))
      ((string= type "number")
-      (cdr (jsf--read-number (widget-value w))))
+      (cdr (jsu-read-number (widget-value w))))
      ((string= type "boolean")
       (if (widget-value w) t :false))
      ((string= type "null")
@@ -579,7 +492,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
 (defun jsf--gather-object (w)
   "Gather object widget W into a keyword alist."
   (let* ((schema (widget-get w :jsf-schema))
-         (props (jsf--alist-get :properties schema nil))
+         (props (jsu-alist-get :properties schema nil))
          (children (widget-get w :children))
          (acc nil))
     ;; children order matches properties order; use each child's last path element for the key.
@@ -587,7 +500,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
       (let* ((cpath (widget-get c :jsf-path))
              (pname (car (last cpath))) ; string
              (subschema (and (listp props) (cdr (assoc pname props))))
-             (k (and (stringp pname) (jsf--kw pname))))
+             (k (and (stringp pname) (jsu-kw pname))))
         (when (and k subschema)
           (push (cons k (jsf--widget->value c)) acc))))
     (nreverse acc)))
@@ -595,8 +508,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
 (defun jsf--gather-array (w)
   "Gather array widget W into a list."
   (let* ((schema (widget-get w :jsf-schema))
-         (items-schema (jsf--alist-get :items schema nil))
-         (items-type (jsf--schema-type items-schema))
+         (items-schema (jsu-alist-get :items schema nil))
+         (items-type (jsu-schema-type items-schema))
          (children (widget-get w :children))
          (acc nil))
     (dolist (c children)
@@ -645,10 +558,10 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
                    value)
                   ;; Process string values according to schema
                   ((and items-type (string= items-type "integer"))
-                   (let ((parsed (jsf--read-integer (if (stringp value) value (format "%s" value)))))
+                   (let ((parsed (jsu-read-integer (if (stringp value) value (format "%s" value)))))
                      (if (car parsed) (cdr parsed) nil)))
                   ((and items-type (string= items-type "number"))
-                   (let ((parsed (jsf--read-number (if (stringp value) value (format "%s" value)))))
+                   (let ((parsed (jsu-read-number (if (stringp value) value (format "%s" value)))))
                      (if (car parsed) (cdr parsed) nil)))
                   ((stringp value)
                    (string-trim value))
@@ -790,7 +703,7 @@ CALLBACK is called with the final keyword alist (typed) on successful submit."
   (json-schema-form-render
    (json-schema-form--demo-schema)
    (lambda (data)
-     (message "Submitted data: %s" (json-serialize data)))))
+     (message "Submitted data: %s" (jsu-serialize-data data)))))
 
 (provide 'json-schema-form)
 ;;; json-schema-form.el ends here
@@ -812,8 +725,8 @@ CALLBACK is called with the final keyword alist (typed) on successful submit."
 ;;   :end       marker (region end)
 ;;
 ;; Implementation notes:
-;; - Widgets are “text + overlays + widget objects”. If the user deletes the text region manually,
-;;   the widget objects may still be referenced by our registry, but they become “orphaned”.
+;; - Widgets are "text + overlays + widget objects". If the user deletes the text region manually,
+;;   the widget objects may still be referenced by our registry, but they become "orphaned".
 ;; - Therefore we maintain a resync/GC pass that drops registry entries whose region is gone.
 ;; - We also stamp the region with a text property 'jsf-form-id so we can identify forms at point.
 
@@ -1110,7 +1023,7 @@ Returns the form id."
   (json-schema-form-insert-inline
    (json-schema-form--demo-schema)
    (lambda (data)
-     (message "Inline submitted data: %s" (json-serialize data)))))
+     (message "Inline submitted data: %s" (jsu-serialize-data data)))))
 
 ;;;; ---------------------------------------------------------------------------
 ;;;; Behavior explanation (brief, operational)
