@@ -27,16 +27,27 @@
   "Render JSON Schema forms using widget.el with live validation."
   :group 'applications)
 
+(defface json-schema-form-region-face
+  '((((class color) (min-colors 88) (background light)) :background "LightBlue1")
+    (((class color) (min-colors 88) (background dark))  :background "DarkSlateGray")
+    (t nil))
+  "Face applied to the form region background to demarcate its extent."
+  :group 'json-schema-form)
+
 (defface json-schema-form-invalid-face
-  '((((class color) (min-colors 88) (background light)) :background "MistyRose1")
-    (((class color) (min-colors 88) (background dark))  :background "firebrick4")
+  '((((class color) (min-colors 88) (background light)) :background "IndianRed1")
+    (((class color) (min-colors 88) (background dark))  :background "firebrick")
     (t :inverse-video t))
   "Face applied to invalid widgets."
   :group 'json-schema-form)
 
 (defface json-schema-form-valid-face
-  '((t :inherit default))
-  "Face used to clear invalid highlighting."
+  '((((class color) (min-colors 88) (background light))
+     :background "black" :foreground "white")
+    (((class color) (min-colors 88) (background dark))
+     :background "black" :foreground "white")
+    (t :inherit default))
+  "Face used for valid/accepted input fields."
   :group 'json-schema-form)
 
 (defcustom json-schema-form-buffer-name "*JSON Schema Form*"
@@ -337,6 +348,7 @@ Called from `post-command-hook' to fix properties after widget redraws."
 PATH is a list of property names (strings) for diagnostics.
 REQUIRED-LIST is the object's :required list (strings) when generating child props."
   (let* ((type (jsu-schema-type schema))
+         (default (jsu-alist-get :default schema nil))
          (title (or (jsu-alist-get :title schema nil)
                     (jsu-alist-get :description schema nil)
                     (and path (car (last path)))
@@ -347,6 +359,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :tag ,(format "%s" title)
          :size ,json-schema-form-field-width
          :format "%t: %v\n"
+         ,@(when (integerp default) `(:value ,(number-to-string default)))
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
@@ -357,15 +370,19 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :tag ,(format "%s" title)
          :size ,json-schema-form-field-width
          :format "%t: %v\n"
+         ,@(when (numberp default) `(:value ,(number-to-string default)))
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
          :jsf-required ,(and path (jsu-required-p (car (last path)) required-list))
          :jsf-validate-fn jsf--validate-number))
       ("boolean"
+       ;; Note: JSON false -> :false in elisp (truthy!), so check explicitly
        `(checkbox
          :tag ,(format "%s" title)
          :format "%[%v%] %t\n"
+         ,@(when (or (eq default t) (eq default :false))
+             `(:value ,(eq default t)))
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
@@ -387,7 +404,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
            `(menu-choice
              :tag ,(format "%s" title)
              :format "%t: %[%v%]\n"
-             :value ,(car enum)
+             :value ,(if (and (stringp default) (member default enum)) default (car enum))
              :jsf-kind leaf
              :jsf-schema ,schema
              :jsf-path ,path
@@ -399,6 +416,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
              :tag ,(format "%s" title)
              :size ,json-schema-form-field-width
              :format "%t: %v\n"
+             ,@(when (stringp default) `(:value ,default))
              :jsf-kind leaf
              :jsf-schema ,schema
              :jsf-path ,path
@@ -409,6 +427,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
              :tag ,(format "%s" title)
              :size ,json-schema-form-field-width
              :format "%t: %v\n"
+             ,@(when (stringp default) `(:value ,default))
              :jsf-kind leaf
              :jsf-schema ,schema
              :jsf-path ,path
@@ -453,6 +472,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
          :tag ,(format "%s" title)
          :size ,json-schema-form-field-width
          :format "%t: %v\n"
+         ,@(when (stringp default) `(:value ,default))
          :jsf-kind leaf
          :jsf-schema ,schema
          :jsf-path ,path
@@ -660,6 +680,12 @@ CALLBACK is called with the final keyword alist (typed) on successful submit."
         (use-local-map widget-keymap)
         (widget-setup)
 
+        ;; Apply background to entire form buffer.
+        (let ((region-ov (make-overlay (point-min) (point-max) nil t t)))
+          (overlay-put region-ov 'face 'json-schema-form-region-face)
+          (overlay-put region-ov 'priority -100)
+          (overlay-put region-ov 'jsf-region-overlay t))
+
         ;; Live validation
         (add-hook 'after-change-functions #'jsf--after-change nil t)
 
@@ -685,6 +711,7 @@ CALLBACK is called with the final keyword alist (typed) on successful submit."
     (:properties
      . (("name" . ((:type . "string") (:minLength . 1) (:maxLength . 30) (:title . "Name")))
         ("age"  . ((:type . "integer") (:minimum . 0) (:maximum . 130) (:title . "Age")))
+        ("language" . ((:type . "string")  (:default . "lisp")))
         ("email" . ((:type . "string")
                     (:pattern . "^[^@]+@[^@]+\\.[^@]+$")
                     (:title . "Email")))
@@ -994,6 +1021,15 @@ This supports multiple insertions per buffer by tracking each form in `jsf--inli
 
     ;; Establish end marker after all inserted material.
     (setq end (point-marker))
+
+    ;; Create a background overlay to visually demarcate the form region.
+    ;; This helps users see where the form (with restricted editing) begins and ends.
+    ;; Use low priority so widget overlays (field highlighting) take precedence.
+    ;; Use nil for rear-advance to prevent overlay from expanding when text is added after form.
+    (let ((region-ov (make-overlay (marker-position start) (marker-position end) nil nil nil)))
+      (overlay-put region-ov 'face 'json-schema-form-region-face)
+      (overlay-put region-ov 'priority -100)
+      (overlay-put region-ov 'jsf-region-overlay t))
 
     ;; Stamp the entire region with text properties:
     ;; - jsf-form-id: for identification and resync
