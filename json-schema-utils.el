@@ -22,8 +22,22 @@
     (if cell (cdr cell) default)))
 
 (defun jsu-kw (s)
-  "Convert property name string S to keyword symbol."
-  (intern (concat ":" s)))
+  "Convert property name S to keyword symbol.
+S can be a string or a keyword symbol.  If already a keyword, return as-is."
+  (cond
+   ((keywordp s) s)
+   ((symbolp s) (intern (concat ":" (symbol-name s))))
+   ((stringp s) (intern (concat ":" s)))
+   (t (error "jsu-kw: expected string or symbol, got %S" s))))
+
+(defun jsu-prop-name-string (key)
+  "Convert property KEY to a string name.
+KEY can be a keyword like :name, a symbol, or a string."
+  (cond
+   ((keywordp key) (substring (symbol-name key) 1))
+   ((symbolp key) (symbol-name key))
+   ((stringp key) key)
+   (t (format "%s" key))))
 
 ;;;; Schema access
 
@@ -37,9 +51,10 @@
      (t nil))))
 
 (defun jsu-property-order (properties)
-  "Return stable property order from PROPERTIES alist.
-PROPERTIES is expected to be an alist of (\"name\" . subschema) pairs."
-  (mapcar #'car properties))
+  "Return stable property order from PROPERTIES alist as strings.
+PROPERTIES is expected to be an alist of (key . subschema) pairs.
+Keys can be strings or keywords; returns a list of strings."
+  (mapcar #'jsu-prop-name-string (mapcar #'car properties)))
 
 ;;;; Regex conversion
 
@@ -106,17 +121,46 @@ Hook point for PCRE/ECMA conversion, e.g. pcre2el."
 
 ;;;; JSON file loading
 
+(defun jsu--json->keyword-alist (obj)
+  "Recursively convert parsed JSON OBJ into a keyword-keyed alist.
+Transforms symbol or string keys to keyword symbols for compatibility with schema functions."
+  (cond
+   ;; Alist with symbol or string keys - convert to keyword keys
+   ;; Check: non-empty proper list, first element is cons, first element's car is symbol or string
+   ((and (consp obj)
+         (consp (car obj))
+         (let ((first-key (caar obj)))
+           (or (symbolp first-key) (stringp first-key)))
+         ;; Ensure it's a proper list (not improper)
+         (listp (cdr obj)))
+    (mapcar (lambda (pair)
+              (let* ((key (car pair))
+                     (key-name (if (symbolp key) (symbol-name key) key)))
+                (cons (intern (concat ":" key-name))
+                      (jsu--json->keyword-alist (cdr pair)))))
+            obj))
+   ;; Proper list (array) - recurse into elements
+   ;; Must be a list but NOT an alist (first element not a cons)
+   ((and (listp obj)
+         (or (null obj)
+             (not (consp (car obj)))))
+    (mapcar #'jsu--json->keyword-alist obj))
+   ;; Scalar value (string, number, nil, etc) - return as-is
+   (t obj)))
+
 (defun jsu-load-schema-file (file-path)
   "Load and parse a JSON Schema from FILE-PATH.
 Returns a keyword-keyed alist suitable for json-schema-form."
   (with-temp-buffer
     (insert-file-contents file-path)
-    (json-parse-buffer :object-type 'alist :array-type 'list :null-object nil)))
+    (jsu--json->keyword-alist
+     (json-parse-buffer :object-type 'alist :array-type 'list :null-object nil))))
 
 (defun jsu-parse-schema-string (json-string)
   "Parse JSON-STRING as a JSON Schema.
 Returns a keyword-keyed alist suitable for json-schema-form."
-  (json-parse-string json-string :object-type 'alist :array-type 'list :null-object nil))
+  (jsu--json->keyword-alist
+   (json-parse-string json-string :object-type 'alist :array-type 'list :null-object nil)))
 
 (defun jsu-serialize-data (data)
   "Serialize DATA (keyword alist) to a JSON string."

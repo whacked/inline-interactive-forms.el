@@ -468,7 +468,7 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
               (children
                (mapcar
                 (lambda (pname)
-                  (let ((sub (cdr (assoc pname props))))
+                  (let ((sub (cdr (assq (jsu-kw pname) props))))
                     (schema->widget-spec sub (append path (list pname)) req)))
                 prop-names)))
          `(group
@@ -534,8 +534,8 @@ REQUIRED-LIST is the object's :required list (strings) when generating child pro
     (dolist (c children)
       (let* ((cpath (widget-get c :jsf-path))
              (pname (car (last cpath))) ; string
-             (subschema (and (listp props) (cdr (assoc pname props))))
-             (k (and (stringp pname) (jsu-kw pname))))
+             (k (jsu-kw pname))
+             (subschema (and (listp props) (cdr (assq k props)))))
         (when (and k subschema)
           (push (cons k (jsf--widget->value c)) acc))))
     (nreverse acc)))
@@ -718,28 +718,42 @@ CALLBACK is called with the final keyword alist (typed) on successful submit."
 
 ;;;; Demo
 
+(defun json-schema-form--demo-schema-path ()
+  "Return the path to the demo schema JSON file.
+Looks for tests/basic-user-form.schema.json relative to this file."
+  (let ((base-dir (if load-file-name
+                      (file-name-directory load-file-name)
+                    default-directory)))
+    (expand-file-name "tests/basic-user-form.schema.json" base-dir)))
+
 (defun json-schema-form--demo-schema ()
-  "Return a small demo schema as a keyword-keyed alist."
-  '((:type . "object")
-    (:title . "Demo")
-    (:required . ("name" "age"))
-    (:properties
-     . (("name" . ((:type . "string") (:minLength . 1) (:maxLength . 30) (:title . "Name")
-                   (:description . "Your full name as it appears on official documents")))
-        ("age"  . ((:type . "integer") (:minimum . 0) (:maximum . 130) (:title . "Age")))
-        ("language" . ((:type . "string") (:default . "lisp") (:title . "Language")
-                       (:description . "Preferred programming language")))
-        ("email" . ((:type . "string")
-                    (:pattern . "^[^@]+@[^@]+\\.[^@]+$")
-                    (:title . "Email")))
-        ("role" . ((:type . "string")
-                   (:enum . ("user" "admin" "operator"))
-                   (:title . "Role")
-                   (:description . "Access level for the system")))
-        ("enabled" . ((:type . "boolean") (:title . "Enabled")))
-        ("tags" . ((:type . "array")
-                   (:title . "Tags")
-                   (:items . ((:type . "string") (:minLength . 1) (:maxLength . 16) (:title . "Tag")))))))))
+  "Return the demo schema as a keyword-keyed alist.
+Loads from tests/basic-user-form.schema.json if available, otherwise falls
+back to a hardcoded schema for compatibility."
+  (let ((schema-path (json-schema-form--demo-schema-path)))
+    (if (file-exists-p schema-path)
+        (jsu-load-schema-file schema-path)
+      ;; Fallback schema if file not found
+      '((:type . "object")
+        (:title . "Demo")
+        (:required . ("name" "age"))
+        (:properties
+         . (("name" . ((:type . "string") (:minLength . 1) (:maxLength . 30) (:title . "Name")
+                       (:description . "Your full name as it appears on official documents")))
+            ("age"  . ((:type . "integer") (:minimum . 0) (:maximum . 130) (:title . "Age")))
+            ("language" . ((:type . "string") (:default . "lisp") (:title . "Language")
+                           (:description . "Preferred programming language")))
+            ("email" . ((:type . "string")
+                        (:pattern . "^[^@]+@[^@]+\\.[^@]+$")
+                        (:title . "Email")))
+            ("role" . ((:type . "string")
+                       (:enum . ("user" "admin" "operator"))
+                       (:title . "Role")
+                       (:description . "Access level for the system")))
+            ("enabled" . ((:type . "boolean") (:title . "Enabled")))
+            ("tags" . ((:type . "array")
+                       (:title . "Tags")
+                       (:items . ((:type . "string") (:minLength . 1) (:maxLength . 16) (:title . "Tag")))))))))))
 
 ;;;###autoload
 (defun json-schema-form-demo ()

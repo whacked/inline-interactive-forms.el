@@ -15,3 +15,8 @@
 (require 'json-schema-utils)
 (require 'json-schema-form)
 
+;; Load vui.el from GitHub
+(use-package vui
+  :vc (:url "https://github.com/d12frosted/vui.el")
+  :config
+  (message "vui.el loaded successfully"))

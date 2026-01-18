@@ -2,6 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## rules for claude
+
+when adding commit messages, a good, consise main message should be added and
+prefixed with "[ai]"; and in the detailed commit message, a thorough list of
+changes in logical reasoning  order should be added for updates, additions, and
+improvements; for bug fixes, a description of the problem, the determined root
+cause, and the solution description should be used
+
 ## Project Overview
 
 This is an Emacs Lisp library that generates interactive forms from JSON Schema using Emacs's built-in `widget.el`. It has zero external dependencies beyond Emacs core.
