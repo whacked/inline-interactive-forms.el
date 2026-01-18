@@ -11,5 +11,7 @@
 (message "Dev environment loaded")
 
 ;; Load local library components
-(load-file (expand-file-name "json-schema-form.el" default-directory))
+(add-to-list 'load-path default-directory)
+(require 'json-schema-utils)
+(require 'json-schema-form)
 
