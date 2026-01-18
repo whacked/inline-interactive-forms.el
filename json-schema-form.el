@@ -972,6 +972,27 @@ Signals user-error on validation failure."
     (dolist (id ids)
       (ignore-errors (jsf-inline-destroy id)))))
 
+(defun jsf-inline-goto-submit (&optional id)
+  "Move point to the Submit button within inline form ID.
+If no ID is provided, uses the form at point. If not in an inline form,
+searches the whole buffer for the submit button."
+  (interactive)
+  (let* ((form-id (or id (jsf--form-id-at-point)))
+         (plist (and form-id (jsf--form-get form-id)))
+         (start (and plist (jsf--safe-marker-pos (plist-get plist :start))))
+         (end (and plist (jsf--safe-marker-pos (plist-get plist :end)))))
+    (cond
+     ((and start end (< start end))
+      (goto-char start)
+      (if (search-forward json-schema-form-submit-button-text end t)
+          (goto-char (match-beginning 0))
+        (user-error "Submit button not found in inline form")))
+     (t
+      (goto-char (point-min))
+      (if (search-forward json-schema-form-submit-button-text nil t)
+          (goto-char (match-beginning 0))
+        (user-error "Submit button not found"))))))
+
 (defun jsf-inline-insert (schema callback &optional heading)
   "Insert an inline form for SCHEMA at point; invoke CALLBACK on submit.
 Returns the form id string.
