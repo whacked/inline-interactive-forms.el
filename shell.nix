@@ -14,6 +14,8 @@ let
 in pkgs.mkShell {
   buildInputs = [
     pkgs.nodejs
+    pkgs.gnumake
+    pkgs.vhs
     emacsWithPackages
   ];  # join lists with ++
 
