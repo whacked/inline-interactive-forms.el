@@ -23,6 +23,8 @@ in pkgs.mkShell {
   '' + ''
     # my global agent tools
     PATH=$PATH:/opt/npm/bin
+
+    alias dev-emacs="emacs -nw -q -l \"$PWD/dev-init.el\""
   '' + ''
     echo-shortcuts ${__curPos.file}
   '';  # join strings with +
