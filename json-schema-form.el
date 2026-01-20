@@ -265,37 +265,46 @@ we move cursor to the first editable field in the newly created entry."
 ;; Install the advice for cursor focus on insert
 (advice-add 'widget-insert-button-action :around #'jsf--insert-button-action-advice)
 
+(defun jsf--pos->number (pos)
+  "Normalize POS to a numeric position or nil."
+  (cond
+   ((numberp pos) pos)
+   ((markerp pos) (marker-position pos))
+   (t nil)))
+
 (defun jsf--pos-in-any-form-region-p (pos)
   "Return non-nil if POS is inside any registered inline form's region.
 Checks both text property and marker ranges to handle widget redraws."
-  (or
-   ;; Fast path: check text property
-   (get-text-property pos 'jsf-form-id)
-   ;; Slow path: check marker ranges (for text that lost properties after widget redraw)
-   (and (hash-table-p jsf--inline-forms)
-        (catch 'found
-          (maphash
-           (lambda (_id plist)
-             (let ((start (plist-get plist :start))
-                   (end (plist-get plist :end)))
-               (when (and (markerp start) (markerp end)
-                          (marker-buffer start)
-                          (eq (marker-buffer start) (current-buffer))
-                          (>= pos (marker-position start))
-                          (< pos (marker-position end)))
-                 (throw 'found t))))
-           jsf--inline-forms)
-          nil))))
+  (let ((pos (jsf--pos->number pos)))
+    (when (numberp pos)
+    (or
+     ;; Fast path: check text property
+     (get-text-property pos 'jsf-form-id)
+     ;; Slow path: check marker ranges (for text that lost properties after widget redraw)
+     (and (hash-table-p jsf--inline-forms)
+          (catch 'found
+            (maphash
+             (lambda (_id plist)
+               (let ((start (plist-get plist :start))
+                     (end (plist-get plist :end)))
+                 (when (and (markerp start) (markerp end)
+                            (marker-buffer start)
+                            (eq (marker-buffer start) (current-buffer))
+                            (>= pos (marker-position start))
+                            (< pos (marker-position end)))
+                   (throw 'found t))))
+             jsf--inline-forms)
+            nil))))))
 
 (defun jsf--widget-before-change-advice (orig-fun from to)
   "Advice for `widget-before-change' to allow edits outside form regions.
 If the change region (FROM TO) is entirely outside any jsf-form-id region,
 skip the widget protection and allow the edit."
-  (let ((in-form nil))
-    ;; Check if any part of the change region is inside a form
-    (when (or (jsf--pos-in-any-form-region-p from)
-              (jsf--pos-in-any-form-region-p (max (1- to) from)))
-      (setq in-form t))
+  (let* ((safe-from (or (jsf--pos->number from) (point)))
+         (safe-to (or (jsf--pos->number to) safe-from))
+         (tail-pos (max (1- safe-to) safe-from))
+         (in-form (or (jsf--pos-in-any-form-region-p safe-from)
+                      (jsf--pos-in-any-form-region-p tail-pos))))
     ;; If we're in a form region, let widget-before-change do its job
     ;; If we're outside all forms, skip protection entirely
     (if in-form
@@ -809,6 +818,37 @@ back to a hardcoded schema for compatibility."
        (marker-buffer m)
        (eq (marker-buffer m) (current-buffer))))
 
+(defun jsf--widget-field-range (field)
+  "Return (START . END) for FIELD's overlay or marker range, or nil."
+  (let ((ov (and (widgetp field) (widget-get field :field-overlay))))
+    (cond
+     ((overlayp ov)
+      (when (overlay-buffer ov)
+        (cons (overlay-start ov) (overlay-end ov))))
+     ((consp ov)
+      (let ((s (car ov))
+            (e (cdr ov)))
+        (when (and (markerp s) (markerp e)
+                   (marker-buffer s) (marker-buffer e))
+          (cons (marker-position s) (marker-position e)))))
+     (t nil))))
+
+(defun jsf--prune-widget-field-list (&optional start end)
+  "Remove stale widget fields from `widget-field-list'.
+If START and END are provided, also drop fields whose ranges fall inside it."
+  (when (and (boundp 'widget-field-list) (listp widget-field-list))
+    (setq widget-field-list
+          (cl-remove-if
+           (lambda (field)
+             (let* ((ov (and (widgetp field) (widget-get field :field-overlay)))
+                    (range (jsf--widget-field-range field)))
+               (or (null ov)
+                   (and (overlayp ov) (null (overlay-buffer ov)))
+                   (and range start end
+                        (<= start (car range))
+                        (<= (cdr range) end)))))
+           widget-field-list))))
+
 (defun jsf--safe-marker-pos (m)
   "Return marker position if live; else nil."
   (when (jsf--marker-live-in-current-buffer-p m)
@@ -944,6 +984,9 @@ Signals user-error on validation failure."
               (remove-overlays s e)
               (delete-region s e))
           (error nil))) ;; Ignore errors during deletion
+      ;; Remove stale widget fields that belonged to this region.
+      (when (and s e (< s e))
+        (jsf--prune-widget-field-list s e))
       ;; Drop registry entry; markers are allowed to be GC'd.
       (jsf--form-del id))))
 

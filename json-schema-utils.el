@@ -148,6 +148,12 @@ Transforms symbol or string keys to keyword symbols for compatibility with schem
    ;; Scalar value (string, number, nil, etc) - return as-is
    (t obj)))
 
+(defun jsu--keyword-alist->plist (alist)
+  "Convert ALIST ((k . v) ...) into plist (k v ...)."
+  (let (plist)
+    (dolist (kv alist (nreverse plist))
+      (setq plist (cons (cdr kv) (cons (car kv) plist))))))
+
 (defun jsu-load-schema-file (file-path)
   "Load and parse a JSON Schema from FILE-PATH.
 Returns a keyword-keyed alist suitable for json-schema-form."
@@ -165,6 +171,7 @@ Returns a keyword-keyed alist suitable for json-schema-form."
 (defun jsu-serialize-data (data)
   "Serialize DATA (keyword alist) to a JSON string."
   (json-serialize data))
+
 
 (provide 'json-schema-utils)
 ;;; json-schema-utils.el ends here
